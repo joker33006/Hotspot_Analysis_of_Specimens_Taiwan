@@ -1,0 +1,90 @@
+---
+title: "處理物種資料"
+output: html_notebook
+---
+# 概述
+整合各大標本館資料，以及iNat資料點位，重新彙整點位資料並產出名錄再確認。
+# 0. package 
+```{r}
+library(data.table)
+library(tidyverse)
+library(dggridR) # 產製ISEA3H網格
+library(sf)
+p_path <- "G:/我的雲端硬碟/進行中的研究案/老趙/台灣採集熱點分析/"
+```
+# 1.資料處理
+## 1.1 iNat網格資料
+從GBif下載，網格形式的資料，網格規格為ISEA3H Lv13(31km^2)
+1. 排除非維管束植物
+2. 排除平均點位距離誤差超過1公里的資料(可能為模糊化資料)。
+3. 產製ISEA3H Lv13的網格
+```{r}
+inat <- fread(paste0(p_path,"rawdata/iNat資料整合/Inat_grid_20261126.csv"),sep = "\t",
+  colClasses = c(isea3hcellcode = "character")
+)
+
+### 篩選維管束植物及定位精度
+inat <- inat[
+  kingdom == "Plantae" &
+  phylum == "Tracheophyta" &
+  !is.na(mincoordinateuncertaintyinmeters) &
+  mincoordinateuncertaintyinmeters <= 1000
+]
+### 產製網格
+#### 從package讀入既有網格
+dggs <- dgconstruct(
+  projection = "ISEA",
+  aperture   = 3,
+  topology   = "HEXAGON",
+  res        = 13
+)
+
+#### 讀入台灣地圖後與現有的網格交集
+tw <- st_read(paste0(p_path,"rawdata/layer/TOWN_MOI_1120825.shp")) |> 
+  st_transform(,crs=4326)
+tw_bb <- st_bbox(tw)
+tw_grid <- dgrectgrid(
+  dggs,
+  minlat = tw_bb["ymin"] - 0.1,
+  maxlat = tw_bb["ymax"] + 0.1,
+  minlon = tw_bb["xmin"] - 0.1,
+  maxlon = tw_bb["xmax"] + 0.1,
+  cellsize = 0.005
+)
+plot(tw_grid)
+### 確認iNat網格與tw_grid的網格一致
+inat_grid <- unique(inat[, .(isea3hcellcode)])
+inat_grid[, `:=`(
+  lat = as.numeric(substr(isea3hcellcode, 3, 10)) / 1e6,
+  lon = as.numeric(substr(isea3hcellcode, 11, 19)) / 1e6
+)]
+
+center <- dgSEQNUM_to_GEO(dggs, tw_grid$seqnum)
+tw_grid$lon <- center$lon_deg
+tw_grid$lat <- center$lat_deg
+inat_grid[, seqnum := dgGEO_to_SEQNUM(
+  dggs, lon, lat)$seqnum]
+inat_grid[, matched := seqnum %in% tw_grid$seqnum]
+center <- dgSEQNUM_to_GEO(dggs, inat_grid$seqnum)
+inat_grid[, `:=`(
+  dg_lon = center$lon_deg,
+  dg_lat = center$lat_deg
+)]
+inat_grid[, `:=`(
+  diff_lon = abs(lon - dg_lon),
+  diff_lat = abs(lat - dg_lat)
+)]
+summary(inat_grid$diff_lon)
+summary(inat_grid$diff_lat)
+### 確認一致，之後就用tw_grid作為標準表格，並以seqnum作為單一code
+inat_grid[,c("dg_lon","dg_lat","diff_lon","diff_lat"):=NULL]
+
+```
+## 1.2 整合iNat遮蔽座標資料
+
+
+```{r}
+inat_obsc <- fread(paste0(p_path,"rawdata/iNat資料整合/vascular_tw_research.csv"))
+
+```
+
