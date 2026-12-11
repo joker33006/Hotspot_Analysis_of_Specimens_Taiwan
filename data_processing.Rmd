@@ -10,6 +10,7 @@ library(data.table)
 library(tidyverse)
 library(dggridR) # 產製ISEA3H網格
 library(sf)
+library(terra)
 p_path <- "G:/我的雲端硬碟/進行中的研究案/老趙/台灣採集熱點分析/"
 ```
 # 1.資料處理
@@ -45,7 +46,8 @@ tw_grid$lat <- center$lat_deg
 st_write(tw_grid,paste0(p_path,"processing/layer/standard_grid.gpkg"),append = FALSE)
 ### 處理
 
-inat_data <- fread(paste0(p_path,"rawdata/iNat資料整合/vascular_tw_research.csv"))
+inat_data <- fread(paste0(p_path,
+                          "rawdata/species_record/iNat資料整合/vascular_tw_research.csv"))
 ### 篩選有效座標及定位精度(<1000m)
 colnames(inat_obsc)
 inat_data[positional_accuracy > 1000]
@@ -66,11 +68,60 @@ all(inat_obsc$seqnum %in% tw_grid$seqnum)
 
 
 ```
-## 1.2 整合iNat遮蔽座標資料
-
+## 1.2 處理iNat在家上傳問題
+iNat有些資料是在家上傳，該資料座標沒設定好，定位在家中，這類資料會造成問題。
+採用world cover 資料，比對iNat點位是否有完全重合點位定位在相同位置上，且位置位於住宅區內。
+若有，則排除該資料。
 
 ```{r}
+inat_obsc[, n_overlap := .N,
+     by = .(combined_longitude,
+            combined_latitude)]
+inat_obsc[n_overlap>10]
+head(inat_obsc)
+dup_pts <- unique(
+  inat_obsc[n_overlap >= 2 &
+         is.finite(combined_longitude) &
+         is.finite(combined_latitude),
+       .(combined_longitude,
+         combined_latitude,
+         n_overlap)] 
+)
+lc <- rast(paste0(p_path,"rawdata/layer/Land_cover_2021.tif"))
+# 點位交集
+pts <- vect(
+  dup_pts,
+  geom = c("combined_longitude",
+           "combined_latitude"),
+  crs = "EPSG:4326"
+)
+# 將點位轉換至WorldCover的座標系統
+pts <- project(pts, crs(lc))
+## extract the landcover 
+dup_pts[, landcover :=
+          terra::extract(
+            lc,
+            pts,
+            ID = FALSE,
+            method = "simple"
+          )[[1]]]
+##
 
+inat[dup_pts,
+     landcover := i.landcover,
+     on = .(combined_longitude,
+            combined_latitude)]
+
+
+```
+
+## 1.3 處理標本館資料
+處理流程
+1. 確認座標
+
+### 
+```{r}
+data <- readxl::read_xls(paste0(p_path,"/Taiwan_specimen-20261117T055618Z-1-001/Taiwan_specimen/excel/科博館_20230830.xls"))
 
 ```
 
